@@ -2645,10 +2645,46 @@ def run_route(route, task, system, user, accept=None, prose=False):
     return None
 
 
+CODE_SEG_RE = re.compile(r"(```.*?```)", re.S)
+CODE_PARTS_RE = re.compile(r"```([^\n]*)\n(.*?)\n?```$", re.S)
+
+
 def trim_to_limit(text, limit=None):
-    """Brouillon trop long : on garde les phrases terminées qui tiennent dans la limite (jamais de phrase ni de bloc coupé)."""
-    cut = complete_sentences(str(text or "")[: limit or MAX_REPLY_LENGTH])
-    return cut if len(cut) >= 40 else text
+    """Brouillon trop long : on garde l'ouverture et le bloc de code, on coupe d'abord la prose finale ; si le bloc
+    lui-même dépasse, on le coupe à une fin de ligne et on le referme. Jamais de phrase ni de bloc laissé ouvert."""
+    limit = limit or MAX_REPLY_LENGTH
+    original = str(text or "").strip()
+    text = original
+    if len(text) <= limit:
+        return text
+    if text.count("```") % 2:                      # bloc ouvert jamais refermé : on le ferme
+        text += "\n```"
+    out = []
+    for seg in CODE_SEG_RE.split(text):
+        seg = seg.strip()
+        if not seg:
+            continue
+        if len("\n\n".join(out + [seg])) <= limit:
+            out.append(seg)
+            continue
+        room = limit - len("\n\n".join(out)) - (2 if out else 0)
+        if seg.startswith("```"):
+            parts = CODE_PARTS_RE.match(seg)
+            if parts:
+                head, kept = "```" + parts.group(1), []
+                for line in parts.group(2).split("\n"):
+                    if len(head) + 1 + len("\n".join(kept + [line])) + 4 > room:
+                        break
+                    kept.append(line)
+                if len(kept) >= 3:                 # un bloc de moins de 3 lignes ne prouve rien
+                    out.append("\n".join([head] + kept + ["```"]))
+        else:
+            cut = complete_sentences(seg[:max(room, 0)])
+            if cut:
+                out.append(cut)
+        break
+    result = "\n\n".join(out)
+    return result if len(result) >= 40 else original
 
 
 def clean_problem(text):
